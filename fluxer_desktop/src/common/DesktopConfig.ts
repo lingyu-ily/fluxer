@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {BUILD_CHANNEL} from '@electron/common/BuildChannel';
 import {CANARY_MIGRATED_APP_ORIGIN, CHANNEL_APP_URLS, STABLE_MIGRATED_APP_ORIGIN} from '@electron/common/Constants';
+import {getConfiguredDefaultInstanceUrl} from '@electron/common/GfsBrand';
 import {
 	GLOBAL_SHORTCUT_DESCRIPTION_MAX_LENGTH,
 	type GlobalShortcutAction,
@@ -552,6 +553,19 @@ export function loadDesktopConfig(userDataPath: string): void {
 export function getLegacyAppOrigin(): string {
 	const migratedAppOrigin = getMigratedAppOrigin();
 	return config.app_origin === migratedAppOrigin ? migratedAppOrigin : getLegacyWebAppOrigin();
+}
+
+export function getDefaultInstanceEndpoint(): string | null {
+	const raw = getConfiguredDefaultInstanceUrl();
+	if (raw.length === 0) {
+		return null;
+	}
+	const endpoint = normalizeInstanceEndpoint(raw, InstanceEndpointKind.API);
+	if (endpoint == null || !endpoint.includes('://')) {
+		log.warn('Ignoring invalid configured default instance URL:', raw);
+		return null;
+	}
+	return endpoint;
 }
 
 export function getLaunchInstanceEndpointOverride(argv: ReadonlyArray<string> = process.argv): string | null {

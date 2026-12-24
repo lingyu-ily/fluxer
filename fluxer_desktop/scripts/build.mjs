@@ -71,12 +71,21 @@ function resolveBuildChannel() {
 }
 const buildChannel = resolveBuildChannel();
 let embeddedBuildVersion = process.env.BUILD_VERSION || '';
+const gfsBrand = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'gfs-brand.json'), 'utf8'));
+const defaultInstanceUrl = (process.env.GFS_DEFAULT_INSTANCE_URL ?? gfsBrand.defaultInstanceUrl ?? '').trim();
+const customPackageOrigin = (process.env.GFS_PACKAGE_ORIGIN ?? gfsBrand.packageOrigin ?? '')
+	.trim()
+	.replace(/\/+$/u, '');
+const customDownloadsUrl = (process.env.GFS_DOWNLOADS_PAGE_URL ?? gfsBrand.downloadsPageUrl ?? '').trim();
 const modulesEnabled = process.env.FLUXER_MODULES === '1' || process.env.FLUXER_MODULES === 'true';
 const offlineBuild = process.env.FLUXER_OFFLINE === '1' || process.env.FLUXER_OFFLINE === 'true';
 const packageLaunchCommand = process.env.FLUXER_LAUNCH_COMMAND || '';
 function buildInfoDefines() {
 	return {
 		[BUILD_CHANNEL_DEFINE]: JSON.stringify(buildChannel),
+		__FLUXER_DEFAULT_INSTANCE_URL__: JSON.stringify(defaultInstanceUrl),
+		__FLUXER_CUSTOM_PACKAGE_ORIGIN__: JSON.stringify(customPackageOrigin),
+		__FLUXER_CUSTOM_DOWNLOADS_URL__: JSON.stringify(customDownloadsUrl),
 		'process.env.BUILD_VERSION': JSON.stringify(embeddedBuildVersion),
 		'process.env.FLUXER_MODULES': JSON.stringify(modulesEnabled ? '1' : ''),
 		'process.env.FLUXER_OFFLINE': JSON.stringify(offlineBuild ? '1' : ''),

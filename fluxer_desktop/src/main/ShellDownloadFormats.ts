@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {BUILD_CHANNEL, type BuildChannel} from '@electron/common/BuildChannel';
+import {getConfiguredPackageOrigin} from '@electron/common/GfsBrand';
 
 type DesktopDownloadArch = 'x64' | 'arm64';
 
@@ -10,9 +11,10 @@ function getDesktopDownloadArch(arch: NodeJS.Architecture): DesktopDownloadArch 
 
 const DESKTOP_DOWNLOAD_ARCH = getDesktopDownloadArch(process.arch);
 const PACKAGE_ORIGIN_ENV = 'FLUXER_DESKTOP_PACKAGE_ORIGIN';
+const CONFIGURED_PACKAGE_ORIGIN = getConfiguredPackageOrigin();
 const CHANNEL_PACKAGE_ORIGINS: Record<BuildChannel, string> = {
-	stable: 'https://pkgs.fluxer.com',
-	canary: 'https://pkgs.fluxer.com',
+	stable: CONFIGURED_PACKAGE_ORIGIN || 'https://pkgs.fluxer.com',
+	canary: CONFIGURED_PACKAGE_ORIGIN || 'https://pkgs.fluxer.com',
 	development: 'http://127.0.0.1:48780',
 };
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {BUILD_CHANNEL, type BuildChannel} from '@electron/common/BuildChannel';
+import {getConfiguredCustomDownloadsPageUrl} from '@electron/common/GfsBrand';
 import {
 	DESKTOP_LOCAL_APP_HOST,
 	DESKTOP_LOCAL_APP_ORIGIN,
@@ -23,9 +24,10 @@ export const CHANNEL_APP_URLS: Record<BuildChannel, string> = {
 	development: DEVELOPMENT_APP_URL,
 };
 export const LOCAL_DEVELOPMENT_INSTANCE_URL = BUILD_CHANNEL === 'development' ? DEVELOPMENT_APP_URL : null;
+const CUSTOM_DOWNLOAD_PAGE_URL = getConfiguredCustomDownloadsPageUrl();
 export const DOWNLOAD_PAGE_URLS: Record<BuildChannel, string> = {
-	stable: 'https://fluxer.com/download',
-	canary: 'https://canary.fluxer.com/download',
+	stable: CUSTOM_DOWNLOAD_PAGE_URL || 'https://fluxer.com/download',
+	canary: CUSTOM_DOWNLOAD_PAGE_URL || 'https://canary.fluxer.com/download',
 	development: 'http://localhost:8088/download',
 };
 export const STABLE_MIGRATED_APP_ORIGIN = 'https://fluxer.com';

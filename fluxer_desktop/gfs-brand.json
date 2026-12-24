@@ -1,0 +1,41 @@
+{
+	"displayName": {
+		"stable": "GFS",
+		"canary": "GFS Canary",
+		"development": "GFS Development"
+	},
+	"artifactProductName": {
+		"stable": "GFS",
+		"canary": "GFS-Canary",
+		"development": "GFS-Development"
+	},
+	"appId": {
+		"stable": "app.gfs",
+		"canary": "app.gfs.canary",
+		"development": "app.gfs.development"
+	},
+	"linuxDesktopId": {
+		"stable": "app.gfs.GFSDesktop",
+		"canary": "app.gfs.GFSDesktopCanary",
+		"development": "app.gfs.GFSDesktopDevelopment"
+	},
+	"velopackId": {
+		"stable": "gfs_desktop",
+		"canary": "gfs_desktop_canary",
+		"development": "gfs_desktop_development"
+	},
+	"windowsAumid": {
+		"stable": "GFS.GFS",
+		"canary": "GFS.GFS.Canary",
+		"development": "GFS.GFS.Development"
+	},
+	"windowsToastClsid": {
+		"stable": "{8B3D2C41-7E94-4F1A-9D52-6C0A3E1F8A01}",
+		"canary": "{8B3D2C41-7E94-4F1A-9D52-6C0A3E1F8A02}",
+		"development": "{8B3D2C41-7E94-4F1A-9D52-6C0A3E1F8A03}"
+	},
+	"author": "GFS",
+	"defaultInstanceUrl": "https://fc.gfscs.com",
+	"packageOrigin": "",
+	"downloadsPageUrl": "https://github.com/lingyu-ily/fluxer/releases/latest"
+}

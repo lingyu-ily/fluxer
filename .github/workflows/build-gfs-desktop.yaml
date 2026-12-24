@@ -1,0 +1,785 @@
+name: build gfs desktop
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "fluxer_desktop/**"
+      - "fluxer_app/**"
+      - "fluxer_common/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "Cargo.lock"
+      - ".github/workflows/build-gfs-desktop.yaml"
+  workflow_dispatch:
+    inputs:
+      build_version:
+        description: "Optional CalVer version (YYYY.MDD.MICRO, no leading zeroes). Leave empty to auto-generate from UTC clock."
+        required: false
+        default: ""
+        type: string
+      skip_windows:
+        description: "Skip Windows x64 build"
+        required: false
+        default: false
+        type: boolean
+      skip_linux:
+        description: "Skip Linux x64 build"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gfs-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_CHANNEL: stable
+  NODE_ENV: production
+  FLUXER_DESKTOP_PRODUCTION: "true"
+  FLUXER_MODULES: "1"
+
+jobs:
+  meta:
+    name: Resolve build metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      pub_date: ${{ steps.meta.outputs.pub_date }}
+      metadata_version: ${{ steps.meta.outputs.metadata_version }}
+      source_sha: ${{ steps.meta.outputs.source_sha }}
+      rust_toolchain: ${{ steps.meta.outputs.rust_toolchain }}
+      build_windows: ${{ steps.meta.outputs.build_windows }}
+      build_linux: ${{ steps.meta.outputs.build_linux }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Validate RustFS configuration and compute build metadata
+        id: meta
+        shell: bash
+        env:
+          CFG_PACKAGE_ORIGIN: ${{ vars.GFS_PACKAGE_ORIGIN }}
+          RUSTFS_ENDPOINT: ${{ secrets.RUSTFS_ENDPOINT }}
+          RUSTFS_BUCKET: ${{ secrets.RUSTFS_BUCKET }}
+          RUSTFS_ACCESS_KEY_ID: ${{ secrets.RUSTFS_ACCESS_KEY_ID }}
+          RUSTFS_SECRET_ACCESS_KEY: ${{ secrets.RUSTFS_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUSTFS_ENDPOINT" || -z "$RUSTFS_BUCKET" || -z "$RUSTFS_ACCESS_KEY_ID" || -z "$RUSTFS_SECRET_ACCESS_KEY" ]]; then
+            echo "Missing required RustFS secrets: RUSTFS_ENDPOINT, RUSTFS_BUCKET, RUSTFS_ACCESS_KEY_ID, RUSTFS_SECRET_ACCESS_KEY" >&2
+            exit 1
+          fi
+          resolved_origin="${CFG_PACKAGE_ORIGIN:-${RUSTFS_ENDPOINT%/}/${RUSTFS_BUCKET#/}}"
+          resolved_origin="${resolved_origin%/}"
+          if [[ ! "$resolved_origin" =~ ^https:// ]]; then
+            echo "Resolved GFS_PACKAGE_ORIGIN must start with https:// (required by Fluxer ModuleUpdater)" >&2
+            exit 1
+          fi
+
+          if [[ -n "${{ inputs.build_version }}" ]]; then
+            version="${{ inputs.build_version }}"
+          else
+            year="$(date -u +%Y)"
+            mdd="$((10#$(date -u +%m%d)))"
+            micro="$((10#$(date -u +%H%M%S)))"
+            version="${year}.${mdd}.${micro}"
+          fi
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Invalid BUILD_VERSION: $version" >&2
+            exit 1
+          fi
+          pub_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          metadata_version="$(date -u +%s)"
+          rust_toolchain="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | tr -d '\r')"
+          if [[ -z "$rust_toolchain" ]]; then
+            rust_toolchain="1.100.1"
+          fi
+          build_windows="true"
+          build_linux="true"
+          if [[ "${{ inputs.skip_windows }}" == "true" ]]; then
+            build_windows="false"
+          fi
+          if [[ "${{ inputs.skip_linux }}" == "true" ]]; then
+            build_linux="false"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=gfs-desktop-v$version" >> "$GITHUB_OUTPUT"
+          echo "pub_date=$pub_date" >> "$GITHUB_OUTPUT"
+          echo "metadata_version=$metadata_version" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "rust_toolchain=$rust_toolchain" >> "$GITHUB_OUTPUT"
+          echo "build_windows=$build_windows" >> "$GITHUB_OUTPUT"
+          echo "build_linux=$build_linux" >> "$GITHUB_OUTPUT"
+          echo "Resolved GFS Desktop version $version (tag: gfs-desktop-v$version, rust: $rust_toolchain)"
+
+  shared_renderer:
+    name: Build shared renderer and desktop modules
+    needs:
+      - meta
+    if: needs.meta.outputs.build_windows == 'true' || needs.meta.outputs.build_linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BUILD_VERSION: ${{ needs.meta.outputs.version }}
+      SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+      WORKDIR: ${{ github.workspace }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.source_sha }}
+
+      - name: Set up Rust toolchain (wasm32)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.meta.outputs.rust_toolchain }}
+          targets: wasm32-unknown-unknown
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Set up pnpm
+        run: >-
+          cargo run --locked --quiet --manifest-path tools/ci/Cargo.toml -- build-desktop
+          --step setup_pnpm
+
+      - name: Resolve pnpm store path
+        shell: bash
+        run: echo "PNPM_STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PNPM_STORE_PATH }}
+          key: Linux-gfs-renderer-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            Linux-gfs-renderer-pnpm-
+
+      - name: Cache cargo registry and wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin
+          key: Linux-gfs-renderer-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            Linux-gfs-renderer-cargo-
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile --filter 'fluxer_desktop...' --filter 'fluxer_app...'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - name: Build shared renderer assets
+        working-directory: fluxer_desktop
+        run: pnpm exec node scripts/build.mjs --shared-assets
+
+      - name: Upload shared renderer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gfs-shared-renderer-${{ needs.meta.outputs.version }}
+          path: fluxer_desktop/dist/renderer
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Split renderer into official desktop modules
+        run: >-
+          cargo run --locked --quiet --manifest-path tools/ci/Cargo.toml -- build-desktop
+          --step split_modules
+
+      - name: Pack official desktop modules (.br)
+        run: >-
+          cargo run --locked --quiet --manifest-path tools/ci/Cargo.toml -- build-desktop
+          --step pack_modules
+
+      - name: Upload desktop module packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: gfs-desktop-modules-${{ needs.meta.outputs.version }}
+          path: |
+            desktop-modules/classification.json
+            desktop-modules/*/module.json
+            desktop-modules/*/package.br
+            desktop-modules/*/package.br.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  build_windows:
+    name: Build Windows (x64)
+    needs:
+      - meta
+      - shared_renderer
+    if: needs.meta.outputs.build_windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      BUILD_VERSION: ${{ needs.meta.outputs.version }}
+      PUB_DATE: ${{ needs.meta.outputs.pub_date }}
+      SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+      WORKDIR: ${{ github.workspace }}
+      ELECTRON_ARCH: x64
+      ARCH: x64
+      TEMP: C:\t
+      TMP: C:\t
+      ELECTRON_BUILDER_CACHE: C:\ebcache
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.source_sha }}
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.meta.outputs.rust_toolchain }}
+          targets: x86_64-pc-windows-msvc
+
+      - name: Set up MSVC environment
+        uses: TheMrMilchmann/setup-msvc-dev@v3
+        with:
+          arch: amd64
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Set up .NET SDK (Velopack CLI)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Set up pnpm
+        run: >-
+          cargo run --locked --quiet --manifest-path tools/ci/Cargo.toml -- build-desktop
+          --step setup_pnpm
+
+      - name: Resolve pnpm store path and GFS_PACKAGE_ORIGIN
+        shell: pwsh
+        env:
+          CFG_PACKAGE_ORIGIN: ${{ vars.GFS_PACKAGE_ORIGIN }}
+          RUSTFS_ENDPOINT: ${{ secrets.RUSTFS_ENDPOINT }}
+          RUSTFS_BUCKET: ${{ secrets.RUSTFS_BUCKET }}
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\t, C:\ebcache | Out-Null
+          $store = (pnpm store path --silent).Trim()
+          "PNPM_STORE_PATH=$store" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $origin = if ($env:CFG_PACKAGE_ORIGIN) { $env:CFG_PACKAGE_ORIGIN } else { "$($env:RUSTFS_ENDPOINT.TrimEnd('/'))/$($env:RUSTFS_BUCKET.TrimStart('/'))" }
+          $origin = $origin.TrimEnd('/')
+          "GFS_PACKAGE_ORIGIN=$origin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PNPM_STORE_PATH }}
+          key: Windows-x64-gfs-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            Windows-x64-gfs-pnpm-
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: Windows-x64-gfs-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            Windows-x64-gfs-cargo-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter 'fluxer_desktop...'
+
+      - name: Download shared renderer
+        uses: actions/download-artifact@v4
+        with:
+          name: gfs-shared-renderer-${{ needs.meta.outputs.version }}
+          path: fluxer_desktop/dist/renderer
+
+      - name: Stamp desktop package version
+        working-directory: fluxer_desktop
+        shell: pwsh
+        run: |
+          node -e "const fs=require('node:fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version=process.env.BUILD_VERSION; fs.writeFileSync('package.json', JSON.stringify(p, null, '\t') + '\n');"
+
+      - name: Build native addons, Electron main (FLUXER_MODULES=1), and unpacked app
+        working-directory: fluxer_desktop
+        run: |
+          pnpm exec node scripts/build.mjs --use-shared-renderer
+          pnpm exec electron-builder --config electron-builder.config.cjs --win --x64 --dir
+
+      - name: Install Velopack CLI
+        working-directory: fluxer_desktop
+        run: dotnet tool install --tool-path .velopack vpk --version 1.2.0
+
+      - name: Package Portable ZIP and Velopack installer
+        working-directory: fluxer_desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:BUILD_VERSION
+          $unpackedDir = Join-Path (Get-Location) 'dist-electron\win-unpacked'
+          $outDir = Join-Path (Get-Location) 'stage-win-x64'
+          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          # 1. Portable ZIP (with .portable marker, removed immediately before Velopack pack)
+          $portableMarker = Join-Path $unpackedDir '.portable'
+          New-Item -ItemType File -Force -Path $portableMarker | Out-Null
+          $portableName = "GFS-$version-portable-win-x64.zip"
+          $portablePath = Join-Path $outDir $portableName
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($unpackedDir, $portablePath)
+          Remove-Item -LiteralPath $portableMarker -Force
+
+          # 2. Velopack installer + nupkg + releases.win.json
+          $velopackOut = Join-Path (Get-Location) 'dist-velopack'
+          if (Test-Path $velopackOut) { Remove-Item -Recurse -Force $velopackOut }
+          & .\.velopack\vpk.exe --yes pack `
+            --packId gfs_desktop `
+            --packVersion $version `
+            --packDir $unpackedDir `
+            --mainExe GFS.exe `
+            --packTitle GFS `
+            --packAuthors GFS `
+            --shortcuts Desktop,StartMenu `
+            --runtime win-x64 `
+            --icon build_resources\icons-stable\icon.ico `
+            --outputDir $velopackOut `
+            --delta None
+          if ($LASTEXITCODE -ne 0) { throw "vpk pack failed with exit code $LASTEXITCODE" }
+
+          $setupSource = Get-ChildItem -Path $velopackOut -Filter '*-Setup.exe' | Select-Object -First 1
+          if ($null -eq $setupSource) { throw "Velopack did not produce a Setup.exe" }
+          $setupName = "GFS-$version-setup-win-x64.exe"
+          Copy-Item -LiteralPath $setupSource.FullName -Destination (Join-Path $outDir $setupName)
+          Get-ChildItem -Path $velopackOut -Filter '*.nupkg' | Copy-Item -Destination $outDir
+          foreach ($feedFile in @('releases.win.json', 'RELEASES')) {
+            $candidate = Join-Path $velopackOut $feedFile
+            if (Test-Path $candidate) {
+              Copy-Item -LiteralPath $candidate -Destination $outDir
+            }
+          }
+          Get-ChildItem -Path $outDir
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gfs-stage-win-x64
+          path: fluxer_desktop/stage-win-x64/*
+          if-no-files-found: error
+          retention-days: 1
+
+  build_linux:
+    name: Build Linux (x64)
+    needs:
+      - meta
+      - shared_renderer
+    if: needs.meta.outputs.build_linux == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      BUILD_VERSION: ${{ needs.meta.outputs.version }}
+      PUB_DATE: ${{ needs.meta.outputs.pub_date }}
+      SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+      WORKDIR: ${{ github.workspace }}
+      ELECTRON_ARCH: x64
+      ARCH: x64
+      FLUXER_ALLOW_STOCK_ELECTRON: "1"
+      USE_SYSTEM_FPM: "true"
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.source_sha }}
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.meta.outputs.rust_toolchain }}
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install Linux build dependencies
+        run: >-
+          cargo run --locked --quiet --manifest-path tools/ci/Cargo.toml -- build-desktop
+          --step install_linux_deps
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Set up pnpm
+        run: >-
+          cargo run --locked --quiet --manifest-path tools/ci/Cargo.toml -- build-desktop
+          --step setup_pnpm
+
+      - name: Resolve pnpm store path and GFS_PACKAGE_ORIGIN
+        shell: bash
+        env:
+          CFG_PACKAGE_ORIGIN: ${{ vars.GFS_PACKAGE_ORIGIN }}
+          RUSTFS_ENDPOINT: ${{ secrets.RUSTFS_ENDPOINT }}
+          RUSTFS_BUCKET: ${{ secrets.RUSTFS_BUCKET }}
+        run: |
+          echo "PNPM_STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+          origin="${CFG_PACKAGE_ORIGIN:-${RUSTFS_ENDPOINT%/}/${RUSTFS_BUCKET#/}}"
+          echo "GFS_PACKAGE_ORIGIN=${origin%/}" >> "$GITHUB_ENV"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PNPM_STORE_PATH }}
+          key: Linux-x64-gfs-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            Linux-x64-gfs-pnpm-
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: Linux-x64-gfs-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            Linux-x64-gfs-cargo-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter 'fluxer_desktop...'
+
+      - name: Download shared renderer
+        uses: actions/download-artifact@v4
+        with:
+          name: gfs-shared-renderer-${{ needs.meta.outputs.version }}
+          path: fluxer_desktop/dist/renderer
+
+      - name: Stamp desktop package version
+        working-directory: fluxer_desktop
+        run: |
+          node -e "const fs=require('node:fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version=process.env.BUILD_VERSION; fs.writeFileSync('package.json', JSON.stringify(p, null, '\t') + '\n');"
+
+      - name: Build native addons, Electron main (FLUXER_MODULES=1), and Linux packages
+        working-directory: fluxer_desktop
+        run: |
+          pnpm exec node scripts/build.mjs --use-shared-renderer
+          pnpm exec electron-builder --config electron-builder.config.cjs --linux AppImage tar.gz deb --x64
+
+      - name: Stage Linux packages
+        working-directory: fluxer_desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$BUILD_VERSION"
+          out_dir="stage-linux-x64"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
+          appimage="$(find dist-electron -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
+          targz="$(find dist-electron -maxdepth 1 -type f -name '*.tar.gz' | head -n 1)"
+          deb="$(find dist-electron -maxdepth 1 -type f -name '*.deb' | head -n 1)"
+          test -n "$appimage"
+          test -n "$targz"
+          cp "$appimage" "$out_dir/GFS-${version}-linux-x64.AppImage"
+          cp "$targz" "$out_dir/GFS-${version}-linux-x64.tar.gz"
+          if [[ -n "$deb" ]]; then
+            cp "$deb" "$out_dir/GFS-${version}-linux-x64.deb"
+          fi
+          ls -la "$out_dir"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gfs-stage-linux-x64
+          path: fluxer_desktop/stage-linux-x64/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish to RustFS (official updater feed) and GitHub Releases
+    needs:
+      - meta
+      - shared_renderer
+      - build_windows
+      - build_linux
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.meta.result == 'success' &&
+      needs.shared_renderer.result == 'success' &&
+      (needs.build_windows.result == 'success' || needs.build_windows.result == 'skipped') &&
+      (needs.build_linux.result == 'success' || needs.build_linux.result == 'skipped') &&
+      (needs.build_windows.result == 'success' || needs.build_linux.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      BUILD_VERSION: ${{ needs.meta.outputs.version }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      PUB_DATE: ${{ needs.meta.outputs.pub_date }}
+      METADATA_VERSION: ${{ needs.meta.outputs.metadata_version }}
+      SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+      CFG_PACKAGE_ORIGIN: ${{ vars.GFS_PACKAGE_ORIGIN }}
+      RUSTFS_ENDPOINT: ${{ secrets.RUSTFS_ENDPOINT }}
+      RUSTFS_BUCKET: ${{ secrets.RUSTFS_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.RUSTFS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.RUSTFS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ vars.RUSTFS_REGION || 'us-east-1' }}
+      AWS_EC2_METADATA_DISABLED: "true"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download desktop module packages
+        uses: actions/download-artifact@v4
+        with:
+          name: gfs-desktop-modules-${{ needs.meta.outputs.version }}
+          path: desktop-modules
+
+      - name: Download Windows artifacts
+        if: needs.build_windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: gfs-stage-win-x64
+          path: stage-win-x64
+
+      - name: Download Linux artifacts
+        if: needs.build_linux.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: gfs-stage-linux-x64
+          path: stage-linux-x64
+
+      - name: Assemble official update feed manifests and upload to RustFS
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_origin="${CFG_PACKAGE_ORIGIN:-${RUSTFS_ENDPOINT%/}/${RUSTFS_BUCKET#/}}"
+          package_origin="${package_origin%/}"
+          bucket_root="s3://${RUSTFS_BUCKET%/}/desktop/${BUILD_CHANNEL}"
+          immutable_cc="public, max-age=31536000, immutable"
+          manifest_cc="no-cache, max-age=0"
+
+          aws configure set default.s3.addressing_style path
+
+          # 1. Upload immutable module packages (.br) first
+          mkdir -p manifests github-release-assets
+          PACKAGE_ORIGIN="$package_origin" node -e '
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            const version = process.env.BUILD_VERSION;
+            const channel = process.env.BUILD_CHANNEL;
+            const pubDate = process.env.PUB_DATE;
+            const metadataVersion = Number(process.env.METADATA_VERSION);
+            const packageOrigin = process.env.PACKAGE_ORIGIN;
+
+            const sha256File = (filePath) =>
+              crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+
+            // Collect packed modules from desktop-modules/*/package.br
+            const modules = {};
+            const moduleUploads = [];
+            for (const entry of fs.readdirSync("desktop-modules", {withFileTypes: true})) {
+              if (!entry.isDirectory()) continue;
+              const name = entry.name;
+              const brPath = path.join("desktop-modules", name, "package.br");
+              if (!fs.existsSync(brPath)) continue;
+              const sha256 = sha256File(brPath);
+              const bytes = fs.statSync(brPath).size;
+              modules[name] = {
+                sha256,
+                bytes,
+                url: `${packageOrigin}/desktop/${channel}/modules/${name}/${sha256}/package.br`,
+                minimum_shell_version: null,
+                maximum_shell_version: null,
+              };
+              moduleUploads.push({name, sha256, brPath});
+            }
+            if (!modules.renderer) {
+              throw new Error("Missing required renderer module in desktop-modules/");
+            }
+            fs.writeFileSync("manifests/module-uploads.json", JSON.stringify(moduleUploads, null, 2));
+
+            const buildPlatformManifests = (platform, arch, files) => {
+              const outDir = path.join("manifests", platform, arch);
+              fs.mkdirSync(outDir, {recursive: true});
+              fs.writeFileSync(
+                path.join(outDir, "latest.json"),
+                JSON.stringify({version}, null, 2) + "\n",
+              );
+              fs.writeFileSync(
+                path.join(outDir, "latest"),
+                JSON.stringify({version, pub_date: pubDate, files}, null, 2) + "\n",
+              );
+              const moduleManifest = {
+                manifest_version: 1,
+                release_channel: channel,
+                platform,
+                arch,
+                build_version: version,
+                pub_date: pubDate,
+                metadata_version: metadataVersion,
+                shell: {
+                  latest_version: version,
+                  minimum_version: "0.0.0",
+                },
+                modules,
+                required_modules: ["renderer"],
+                rollout: null,
+              };
+              fs.writeFileSync(
+                path.join(outDir, "modules.json"),
+                JSON.stringify(moduleManifest, null, 2) + "\n",
+              );
+            };
+
+            if (fs.existsSync("stage-win-x64")) {
+              const setupPath = path.join("stage-win-x64", `GFS-${version}-setup-win-x64.exe`);
+              const portablePath = path.join("stage-win-x64", `GFS-${version}-portable-win-x64.zip`);
+              const base = `${packageOrigin}/desktop/${channel}/win32/x64/${version}`;
+              buildPlatformManifests("win32", "x64", {
+                setup: {url: `${base}/setup`, sha256: sha256File(setupPath)},
+                portable: {url: `${base}/portable`, sha256: sha256File(portablePath)},
+              });
+            }
+
+            if (fs.existsSync("stage-linux-x64")) {
+              const appimagePath = path.join("stage-linux-x64", `GFS-${version}-linux-x64.AppImage`);
+              const targzPath = path.join("stage-linux-x64", `GFS-${version}-linux-x64.tar.gz`);
+              const debPath = path.join("stage-linux-x64", `GFS-${version}-linux-x64.deb`);
+              const base = `${packageOrigin}/desktop/${channel}/linux/x64/${version}`;
+              const files = {
+                appimage: {url: `${base}/appimage`, sha256: sha256File(appimagePath)},
+                tar_gz: {url: `${base}/tar_gz`, sha256: sha256File(targzPath)},
+              };
+              if (fs.existsSync(debPath)) {
+                files.deb = {url: `${base}/deb`, sha256: sha256File(debPath)};
+              }
+              buildPlatformManifests("linux", "x64", files);
+            }
+          '
+
+          # Upload immutable module .br packages
+          node -e '
+            const fs = require("node:fs");
+            for (const item of JSON.parse(fs.readFileSync("manifests/module-uploads.json", "utf8"))) {
+              console.log(`${item.name}\t${item.sha256}\t${item.brPath}`);
+            }
+          ' | while IFS=$'\t' read -r mod_name mod_sha br_path; do
+            aws s3 cp "$br_path" "${bucket_root}/modules/${mod_name}/${mod_sha}/package.br" \
+              --endpoint-url "$RUSTFS_ENDPOINT" \
+              --content-type "application/octet-stream" \
+              --cache-control "$immutable_cc" \
+              --no-progress
+          done
+
+          # 2. Upload Windows immutable binaries first, then Windows feeds
+          if [[ -d stage-win-x64 ]]; then
+            win_root="${bucket_root}/win32/x64"
+            for nupkg in stage-win-x64/*.nupkg; do
+              aws s3 cp "$nupkg" "${win_root}/$(basename "$nupkg")" \
+                --endpoint-url "$RUSTFS_ENDPOINT" \
+                --content-type "application/octet-stream" \
+                --cache-control "$immutable_cc" \
+                --no-progress
+            done
+            aws s3 cp "stage-win-x64/GFS-${BUILD_VERSION}-setup-win-x64.exe" "${win_root}/${BUILD_VERSION}/setup" \
+              --endpoint-url "$RUSTFS_ENDPOINT" \
+              --content-type "application/octet-stream" \
+              --cache-control "$immutable_cc" \
+              --no-progress
+            aws s3 cp "stage-win-x64/GFS-${BUILD_VERSION}-portable-win-x64.zip" "${win_root}/${BUILD_VERSION}/portable" \
+              --endpoint-url "$RUSTFS_ENDPOINT" \
+              --content-type "application/zip" \
+              --cache-control "$immutable_cc" \
+              --no-progress
+
+            if [[ -f stage-win-x64/releases.win.json ]]; then
+              aws s3 cp stage-win-x64/releases.win.json "${win_root}/releases.win.json" \
+                --endpoint-url "$RUSTFS_ENDPOINT" \
+                --content-type "application/json" \
+                --cache-control "$manifest_cc" \
+                --no-progress
+            fi
+            if [[ -f stage-win-x64/RELEASES ]]; then
+              aws s3 cp stage-win-x64/RELEASES "${win_root}/RELEASES" \
+                --endpoint-url "$RUSTFS_ENDPOINT" \
+                --content-type "text/plain" \
+                --cache-control "$manifest_cc" \
+                --no-progress
+            fi
+            for mf in latest latest.json modules.json; do
+              aws s3 cp "manifests/win32/x64/${mf}" "${win_root}/${mf}" \
+                --endpoint-url "$RUSTFS_ENDPOINT" \
+                --content-type "application/json" \
+                --cache-control "$manifest_cc" \
+                --no-progress
+            done
+
+            cp "stage-win-x64/GFS-${BUILD_VERSION}-setup-win-x64.exe" github-release-assets/
+            cp "stage-win-x64/GFS-${BUILD_VERSION}-portable-win-x64.zip" github-release-assets/
+          fi
+
+          # 3. Upload Linux immutable binaries first, then Linux feeds
+          if [[ -d stage-linux-x64 ]]; then
+            linux_root="${bucket_root}/linux/x64"
+            aws s3 cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.AppImage" "${linux_root}/${BUILD_VERSION}/appimage" \
+              --endpoint-url "$RUSTFS_ENDPOINT" \
+              --content-type "application/octet-stream" \
+              --cache-control "$immutable_cc" \
+              --no-progress
+            aws s3 cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.tar.gz" "${linux_root}/${BUILD_VERSION}/tar_gz" \
+              --endpoint-url "$RUSTFS_ENDPOINT" \
+              --content-type "application/gzip" \
+              --cache-control "$immutable_cc" \
+              --no-progress
+            if [[ -f "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" ]]; then
+              aws s3 cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" "${linux_root}/${BUILD_VERSION}/deb" \
+                --endpoint-url "$RUSTFS_ENDPOINT" \
+                --content-type "application/vnd.debian.binary-package" \
+                --cache-control "$immutable_cc" \
+                --no-progress
+            fi
+
+            for mf in latest latest.json modules.json; do
+              aws s3 cp "manifests/linux/x64/${mf}" "${linux_root}/${mf}" \
+                --endpoint-url "$RUSTFS_ENDPOINT" \
+                --content-type "application/json" \
+                --cache-control "$manifest_cc" \
+                --no-progress
+            done
+
+            cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.AppImage" github-release-assets/
+            cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.tar.gz" github-release-assets/
+            if [[ -f "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" ]]; then
+              cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" github-release-assets/
+            fi
+          fi
+
+      - name: Mirror installers to GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -la github-release-assets
+          notes="$(printf 'GFS Desktop `%s`\n\n- Default instance: `https://fc.gfscs.com`\n- Source commit: `%s`\n\nInstalled Windows (Velopack / Portable) and Linux (AppImage) clients automatically receive module and shell updates from RustFS.' "$BUILD_VERSION" "$SOURCE_SHA")"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" github-release-assets/* --clobber --repo "${{ github.repository }}"
+            gh release edit "$TAG" --latest --notes "$notes" --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" github-release-assets/* \
+              --repo "${{ github.repository }}" \
+              --target "$SOURCE_SHA" \
+              --title "GFS Desktop $BUILD_VERSION" \
+              --notes "$notes" \
+              --latest
+          fi

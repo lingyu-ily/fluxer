@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {X509Certificate} from 'node:crypto';
-import {getLaunchInstanceEndpointOverride} from '@electron/common/DesktopConfig';
+import {getDefaultInstanceEndpoint, getLaunchInstanceEndpointOverride} from '@electron/common/DesktopConfig';
 import {errorMessage} from '@electron/common/ErrorMessage';
 import {createChildLogger} from '@electron/common/Logger';
 import {
@@ -352,7 +352,7 @@ async function restoreRememberedRuntimePlanAt(
 }
 
 export function desktopRuntimeInitialInput(): string | null {
-	return getLaunchInstanceEndpointOverride();
+	return getLaunchInstanceEndpointOverride() ?? getDefaultInstanceEndpoint();
 }
 
 async function fetchRuntimePlan(

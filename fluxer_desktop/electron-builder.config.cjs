@@ -7,16 +7,17 @@ const os = require('node:os');
 const path = require('node:path');
 const {promisify} = require('node:util');
 const execFileAsync = promisify(execFile);
+const gfsBrand = require('./gfs-brand.json');
 const CHANNELS = {
 	stable: {
-		productName: 'Fluxer',
-		linuxOptDirName: 'Fluxer',
-		artifactProductName: 'Fluxer',
-		appId: 'app.fluxer',
+		productName: gfsBrand.displayName.stable,
+		linuxOptDirName: gfsBrand.displayName.stable,
+		artifactProductName: gfsBrand.artifactProductName.stable,
+		appId: gfsBrand.appId.stable,
 		iconDirectory: 'icons-stable',
-		packageName: 'fluxer_desktop',
+		packageName: gfsBrand.velopackId.stable,
 		linuxPackageName: 'fluxer',
-		linuxDesktopId: 'app.fluxer.FluxerDesktop',
+		linuxDesktopId: gfsBrand.linuxDesktopId.stable,
 		linuxComment: 'Instant messaging and VoIP',
 		protocolScheme: 'fluxer',
 		macEntitlements: 'build_resources/entitlements.mac.stable.plist',
@@ -24,30 +25,30 @@ const CHANNELS = {
 		provisioningProfile: 'build_resources/profiles/Fluxer.provisionprofile',
 	},
 	canary: {
-		productName: 'Fluxer Canary',
-		linuxOptDirName: 'fluxer-canary',
-		artifactProductName: 'Fluxer-Canary',
-		appId: 'app.fluxer.canary',
+		productName: gfsBrand.displayName.canary,
+		linuxOptDirName: 'gfs-canary',
+		artifactProductName: gfsBrand.artifactProductName.canary,
+		appId: gfsBrand.appId.canary,
 		iconDirectory: 'icons-canary',
-		packageName: 'fluxer_desktop_canary',
+		packageName: gfsBrand.velopackId.canary,
 		linuxPackageName: 'fluxer-canary',
-		linuxDesktopId: 'app.fluxer.FluxerDesktopCanary',
-		linuxComment: 'Canary build of Fluxer',
+		linuxDesktopId: gfsBrand.linuxDesktopId.canary,
+		linuxComment: 'Canary build of GFS',
 		protocolScheme: 'fluxer',
 		macEntitlements: 'build_resources/entitlements.mac.canary.plist',
 		notarize: true,
 		provisioningProfile: 'build_resources/profiles/Fluxer_Canary.provisionprofile',
 	},
 	development: {
-		productName: 'Fluxer Development',
-		linuxOptDirName: 'fluxer-development',
-		artifactProductName: 'Fluxer-Development',
-		appId: 'app.fluxer.development',
+		productName: gfsBrand.displayName.development,
+		linuxOptDirName: 'gfs-development',
+		artifactProductName: gfsBrand.artifactProductName.development,
+		appId: gfsBrand.appId.development,
 		iconDirectory: 'icons-development',
-		packageName: 'fluxer_desktop_development',
+		packageName: gfsBrand.velopackId.development,
 		linuxPackageName: 'fluxer-development',
-		linuxDesktopId: 'app.fluxer.FluxerDesktopDevelopment',
-		linuxComment: 'Development build of Fluxer',
+		linuxDesktopId: gfsBrand.linuxDesktopId.development,
+		linuxComment: 'Development build of GFS',
 		protocolScheme: 'fluxer-development',
 		macEntitlements: 'build_resources/entitlements.mac.development.plist',
 		notarize: false,
@@ -114,12 +115,15 @@ const legacyLinuxStablePackageNames = {
 	'.deb': legacyLinuxStableDebPackageName,
 	'.rpm': legacyLinuxStableRpmPackageName,
 };
-const legacyLinuxStableDebFpmArgs = isStable
-	? ['--replaces', legacyLinuxStableDebPackageName, '--conflicts', legacyLinuxStableDebPackageName]
-	: [];
-const legacyLinuxStableRpmFpmArgs = isStable
-	? ['--replaces', legacyLinuxStableRpmPackageName, '--conflicts', legacyLinuxStableRpmPackageName]
-	: [];
+const isCustomBrand = appId !== 'app.fluxer' && !appId.startsWith('app.fluxer.');
+const legacyLinuxStableDebFpmArgs =
+	isStable && !isCustomBrand
+		? ['--replaces', legacyLinuxStableDebPackageName, '--conflicts', legacyLinuxStableDebPackageName]
+		: [];
+const legacyLinuxStableRpmFpmArgs =
+	isStable && !isCustomBrand
+		? ['--replaces', legacyLinuxStableRpmPackageName, '--conflicts', legacyLinuxStableRpmPackageName]
+		: [];
 const legacyLinuxCanaryOptDir = '/opt/Fluxer Canary';
 const legacyLinuxOptDirSweepScript = path.resolve(__dirname, 'packaging/linux/rpm-post-transaction.sh');
 const legacyLinuxOptDirRpmFpmArgs = isCanary ? ['--rpm-posttrans', legacyLinuxOptDirSweepScript] : [];
@@ -1696,7 +1700,9 @@ async function verifyLinuxArtifactContracts(buildResult) {
 	await verifyRpmArtifactsDoNotOwnBuildIds(buildResult);
 	await verifyRpmArtifactsSurviveASamePathUpgrade(buildResult);
 	await verifyRpmArtifactsSweepTheRenamedInstallDirectory(buildResult);
-	await verifyLinuxPackagesDeclareTheLegacyStableReplacement(buildResult);
+	if (!isCustomBrand) {
+		await verifyLinuxPackagesDeclareTheLegacyStableReplacement(buildResult);
+	}
 	await verifyLinuxPackagesContainAppArmorProfile(buildResult);
 	await verifyAppImageArtifactsGlibcCompatibility(buildResult);
 	await verifyAppImageArtifactsDoNotNeedFuse2(buildResult);
