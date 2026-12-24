@@ -1,4 +1,4 @@
-name: build gfs desktop
+name: build gfcord desktop
 
 on:
   push:
@@ -110,14 +110,14 @@ jobs:
             build_linux="false"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=gfs-desktop-v$version" >> "$GITHUB_OUTPUT"
+          echo "tag=gfcord-desktop-v$version" >> "$GITHUB_OUTPUT"
           echo "pub_date=$pub_date" >> "$GITHUB_OUTPUT"
           echo "metadata_version=$metadata_version" >> "$GITHUB_OUTPUT"
           echo "source_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "rust_toolchain=$rust_toolchain" >> "$GITHUB_OUTPUT"
           echo "build_windows=$build_windows" >> "$GITHUB_OUTPUT"
           echo "build_linux=$build_linux" >> "$GITHUB_OUTPUT"
-          echo "Resolved GFS Desktop version $version (tag: gfs-desktop-v$version, rust: $rust_toolchain)"
+          echo "Resolved GFcord Desktop version $version (tag: gfcord-desktop-v$version, rust: $rust_toolchain)"
 
   shared_renderer:
     name: Build shared renderer and desktop modules
@@ -344,7 +344,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = $env:BUILD_VERSION
           $unpackedDir = Join-Path (Get-Location) 'dist-electron\win-unpacked'
-          $mainExe = Join-Path $unpackedDir 'GFS.exe'
+          $mainExe = Join-Path $unpackedDir 'GFcord.exe'
           if (-not (Test-Path -LiteralPath $mainExe)) {
             throw "Expected unpacked Windows executable not found at $mainExe"
           }
@@ -355,7 +355,7 @@ jobs:
           # 1. Portable ZIP (with .portable marker, removed immediately before Velopack pack)
           $portableMarker = Join-Path $unpackedDir '.portable'
           New-Item -ItemType File -Force -Path $portableMarker | Out-Null
-          $portableName = "GFS-$version-portable-win-x64.zip"
+          $portableName = "GFcord-$version-portable-win-x64.zip"
           $portablePath = Join-Path $outDir $portableName
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::CreateFromDirectory($unpackedDir, $portablePath)
@@ -365,12 +365,12 @@ jobs:
           $velopackOut = Join-Path (Get-Location) 'dist-velopack'
           if (Test-Path $velopackOut) { Remove-Item -Recurse -Force $velopackOut }
           & .\.velopack\vpk.exe --yes pack `
-            --packId gfs_desktop `
+            --packId gfcord_desktop `
             --packVersion $version `
             --packDir $unpackedDir `
-            --mainExe GFS.exe `
-            --packTitle GFS `
-            --packAuthors GFS `
+            --mainExe GFcord.exe `
+            --packTitle GFcord `
+            --packAuthors GFcord `
             --shortcuts Desktop,StartMenu `
             --runtime win-x64 `
             --icon build_resources\icons-stable\icon.ico `
@@ -380,7 +380,7 @@ jobs:
 
           $setupSource = Get-ChildItem -Path $velopackOut -Filter '*-Setup.exe' | Select-Object -First 1
           if ($null -eq $setupSource) { throw "Velopack did not produce a Setup.exe" }
-          $setupName = "GFS-$version-setup-win-x64.exe"
+          $setupName = "GFcord-$version-setup-win-x64.exe"
           Copy-Item -LiteralPath $setupSource.FullName -Destination (Join-Path $outDir $setupName)
           Get-ChildItem -Path $velopackOut -Filter '*.nupkg' | Copy-Item -Destination $outDir
           foreach ($feedFile in @('releases.win.json', 'RELEASES')) {
@@ -507,10 +507,10 @@ jobs:
           deb="$(find dist-electron -maxdepth 1 -type f -name '*.deb' | head -n 1)"
           test -n "$appimage"
           test -n "$targz"
-          cp "$appimage" "$out_dir/GFS-${version}-linux-x64.AppImage"
-          cp "$targz" "$out_dir/GFS-${version}-linux-x64.tar.gz"
+          cp "$appimage" "$out_dir/GFcord-${version}-linux-x64.AppImage"
+          cp "$targz" "$out_dir/GFcord-${version}-linux-x64.tar.gz"
           if [[ -n "$deb" ]]; then
-            cp "$deb" "$out_dir/GFS-${version}-linux-x64.deb"
+            cp "$deb" "$out_dir/GFcord-${version}-linux-x64.deb"
           fi
           ls -la "$out_dir"
 
@@ -666,8 +666,8 @@ jobs:
             };
 
             if (fs.existsSync("stage-win-x64")) {
-              const setupPath = path.join("stage-win-x64", `GFS-${version}-setup-win-x64.exe`);
-              const portablePath = path.join("stage-win-x64", `GFS-${version}-portable-win-x64.zip`);
+              const setupPath = path.join("stage-win-x64", `GFcord-${version}-setup-win-x64.exe`);
+              const portablePath = path.join("stage-win-x64", `GFcord-${version}-portable-win-x64.zip`);
               const base = `${packageOrigin}/desktop/${channel}/win32/x64/${version}`;
               buildPlatformManifests("win32", "x64", {
                 setup: {url: `${base}/setup`, sha256: sha256File(setupPath)},
@@ -676,9 +676,9 @@ jobs:
             }
 
             if (fs.existsSync("stage-linux-x64")) {
-              const appimagePath = path.join("stage-linux-x64", `GFS-${version}-linux-x64.AppImage`);
-              const targzPath = path.join("stage-linux-x64", `GFS-${version}-linux-x64.tar.gz`);
-              const debPath = path.join("stage-linux-x64", `GFS-${version}-linux-x64.deb`);
+              const appimagePath = path.join("stage-linux-x64", `GFcord-${version}-linux-x64.AppImage`);
+              const targzPath = path.join("stage-linux-x64", `GFcord-${version}-linux-x64.tar.gz`);
+              const debPath = path.join("stage-linux-x64", `GFcord-${version}-linux-x64.deb`);
               const base = `${packageOrigin}/desktop/${channel}/linux/x64/${version}`;
               const files = {
                 appimage: {url: `${base}/appimage`, sha256: sha256File(appimagePath)},
@@ -715,12 +715,12 @@ jobs:
                 --cache-control "$immutable_cc" \
                 --no-progress
             done
-            aws s3 cp "stage-win-x64/GFS-${BUILD_VERSION}-setup-win-x64.exe" "${win_root}/${BUILD_VERSION}/setup" \
+            aws s3 cp "stage-win-x64/GFcord-${BUILD_VERSION}-setup-win-x64.exe" "${win_root}/${BUILD_VERSION}/setup" \
               --endpoint-url "$RUSTFS_ENDPOINT" \
               --content-type "application/octet-stream" \
               --cache-control "$immutable_cc" \
               --no-progress
-            aws s3 cp "stage-win-x64/GFS-${BUILD_VERSION}-portable-win-x64.zip" "${win_root}/${BUILD_VERSION}/portable" \
+            aws s3 cp "stage-win-x64/GFcord-${BUILD_VERSION}-portable-win-x64.zip" "${win_root}/${BUILD_VERSION}/portable" \
               --endpoint-url "$RUSTFS_ENDPOINT" \
               --content-type "application/zip" \
               --cache-control "$immutable_cc" \
@@ -748,25 +748,25 @@ jobs:
                 --no-progress
             done
 
-            cp "stage-win-x64/GFS-${BUILD_VERSION}-setup-win-x64.exe" github-release-assets/
-            cp "stage-win-x64/GFS-${BUILD_VERSION}-portable-win-x64.zip" github-release-assets/
+            cp "stage-win-x64/GFcord-${BUILD_VERSION}-setup-win-x64.exe" github-release-assets/
+            cp "stage-win-x64/GFcord-${BUILD_VERSION}-portable-win-x64.zip" github-release-assets/
           fi
 
           # 3. Upload Linux immutable binaries first, then Linux feeds
           if [[ -d stage-linux-x64 ]]; then
             linux_root="${bucket_root}/linux/x64"
-            aws s3 cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.AppImage" "${linux_root}/${BUILD_VERSION}/appimage" \
+            aws s3 cp "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.AppImage" "${linux_root}/${BUILD_VERSION}/appimage" \
               --endpoint-url "$RUSTFS_ENDPOINT" \
               --content-type "application/octet-stream" \
               --cache-control "$immutable_cc" \
               --no-progress
-            aws s3 cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.tar.gz" "${linux_root}/${BUILD_VERSION}/tar_gz" \
+            aws s3 cp "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.tar.gz" "${linux_root}/${BUILD_VERSION}/tar_gz" \
               --endpoint-url "$RUSTFS_ENDPOINT" \
               --content-type "application/gzip" \
               --cache-control "$immutable_cc" \
               --no-progress
-            if [[ -f "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" ]]; then
-              aws s3 cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" "${linux_root}/${BUILD_VERSION}/deb" \
+            if [[ -f "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.deb" ]]; then
+              aws s3 cp "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.deb" "${linux_root}/${BUILD_VERSION}/deb" \
                 --endpoint-url "$RUSTFS_ENDPOINT" \
                 --content-type "application/vnd.debian.binary-package" \
                 --cache-control "$immutable_cc" \
@@ -781,10 +781,10 @@ jobs:
                 --no-progress
             done
 
-            cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.AppImage" github-release-assets/
-            cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.tar.gz" github-release-assets/
-            if [[ -f "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" ]]; then
-              cp "stage-linux-x64/GFS-${BUILD_VERSION}-linux-x64.deb" github-release-assets/
+            cp "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.AppImage" github-release-assets/
+            cp "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.tar.gz" github-release-assets/
+            if [[ -f "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.deb" ]]; then
+              cp "stage-linux-x64/GFcord-${BUILD_VERSION}-linux-x64.deb" github-release-assets/
             fi
           fi
 
@@ -793,7 +793,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -la github-release-assets
-          notes="$(printf 'GFS Desktop `%s`\n\n- Default instance: `https://fc.gfscs.com`\n- Source commit: `%s`\n\nInstalled Windows (Velopack / Portable) and Linux (AppImage) clients automatically receive module and shell updates from RustFS.' "$BUILD_VERSION" "$SOURCE_SHA")"
+          notes="$(printf 'GFcord Desktop `%s`\n\n- Default instance: `https://fc.gfscs.com`\n- Source commit: `%s`\n\nInstalled Windows (Velopack / Portable) and Linux (AppImage) clients automatically receive module and shell updates from RustFS.' "$BUILD_VERSION" "$SOURCE_SHA")"
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" github-release-assets/* --clobber --repo "${{ github.repository }}"
             gh release edit "$TAG" --latest --notes "$notes" --repo "${{ github.repository }}"
@@ -801,7 +801,7 @@ jobs:
             gh release create "$TAG" github-release-assets/* \
               --repo "${{ github.repository }}" \
               --target "$SOURCE_SHA" \
-              --title "GFS Desktop $BUILD_VERSION" \
+              --title "GFcord Desktop $BUILD_VERSION" \
               --notes "$notes" \
               --latest
           fi

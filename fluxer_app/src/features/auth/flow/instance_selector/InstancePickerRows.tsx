@@ -3,6 +3,10 @@
 import {InstanceBrandMark} from '@app/features/auth/components/InstanceBrandMark';
 import styles from '@app/features/auth/flow/InstanceSelector.module.css';
 import {
+	GfsDefaultInstanceRow,
+	useGfsDefaultInstance,
+} from '@app/features/auth/flow/instance_selector/GfsDefaultInstance';
+import {
 	type InstanceInfo,
 	instanceDomainHost,
 	isOfficialInstanceInfo,
@@ -85,6 +89,7 @@ export function InstancePickerRows({
 }: InstancePickerRowsProps) {
 	const {i18n} = useLingui();
 	const isDiscovering = discoveryStatus === InstanceDiscoveryStatus.DISCOVERING;
+	const {defaultInstance, isDefaultInstance} = useGfsDefaultInstance(instances);
 	const handleKnownInstanceContextMenu = useCallback(
 		(event: MouseEvent<HTMLButtonElement>, instance: InstanceInfo) => {
 			if (disabled || isDiscovering) {
@@ -204,6 +209,12 @@ export function InstancePickerRows({
 				role="list"
 				data-flx="auth.flow.instance-selector.instance-picker-rows.instance-group"
 			>
+				<GfsDefaultInstanceRow
+					instance={defaultInstance}
+					disabled={disabled || isDiscovering}
+					onSelectInstance={onSelectInstance}
+					data-flx="auth.flow.instance-selector.instance-picker-rows.gfs-default-instance-row"
+				/>
 				<div
 					className={styles.instanceRow}
 					role="listitem"
@@ -271,9 +282,9 @@ export function InstancePickerRows({
 						</button>
 					</FocusRing>
 				</div>
-				{pinnedInstance != null && renderKnownInstance(pinnedInstance, false)}
+				{pinnedInstance != null && !isDefaultInstance(pinnedInstance) && renderKnownInstance(pinnedInstance, false)}
 				{instances
-					.filter((instance) => !isOfficialInstanceInfo(instance))
+					.filter((instance) => !isOfficialInstanceInfo(instance) && !isDefaultInstance(instance))
 					.map((instance) => renderKnownInstance(instance, true))}
 				<div
 					className={styles.instanceRow}
