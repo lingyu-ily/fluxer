@@ -228,12 +228,8 @@ jobs:
       BUILD_VERSION: ${{ needs.meta.outputs.version }}
       PUB_DATE: ${{ needs.meta.outputs.pub_date }}
       SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
-      WORKDIR: ${{ github.workspace }}
       ELECTRON_ARCH: x64
       ARCH: x64
-      TEMP: C:\t
-      TMP: C:\t
-      ELECTRON_BUILDER_CACHE: C:\ebcache
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -245,6 +241,21 @@ jobs:
         with:
           toolchain: ${{ needs.meta.outputs.rust_toolchain }}
           targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: Windows-x64-gfs-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            Windows-x64-gfs-cargo-
+
+      - name: Shorten Windows paths and prepare build environment
+        run: >-
+          cargo run --locked --quiet --manifest-path tools/ci/Cargo.toml -- build-desktop
+          --step windows_paths
 
       - name: Set up MSVC environment
         uses: TheMrMilchmann/setup-msvc-dev@v3
@@ -273,8 +284,10 @@ jobs:
           RUSTFS_ENDPOINT: ${{ secrets.RUSTFS_ENDPOINT }}
           RUSTFS_BUCKET: ${{ secrets.RUSTFS_BUCKET }}
         run: |
-          New-Item -ItemType Directory -Force -Path C:\t, C:\ebcache | Out-Null
+          $ErrorActionPreference = 'Stop'
           $store = (pnpm store path --silent).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $store) { throw "Failed to resolve pnpm store path" }
+          New-Item -ItemType Directory -Force -Path $store | Out-Null
           "PNPM_STORE_PATH=$store" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $origin = if ($env:CFG_PACKAGE_ORIGIN) { $env:CFG_PACKAGE_ORIGIN } else { "$($env:RUSTFS_ENDPOINT.TrimEnd('/'))/$($env:RUSTFS_BUCKET.TrimStart('/'))" }
           $origin = $origin.TrimEnd('/')
@@ -288,17 +301,8 @@ jobs:
           restore-keys: |
             Windows-x64-gfs-pnpm-
 
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: Windows-x64-gfs-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            Windows-x64-gfs-cargo-
-
       - name: Install dependencies
+        working-directory: ${{ env.WORKDIR }}/fluxer_desktop
         run: pnpm install --frozen-lockfile --filter 'fluxer_desktop...'
 
       - name: Download shared renderer
@@ -308,28 +312,42 @@ jobs:
           path: fluxer_desktop/dist/renderer
 
       - name: Stamp desktop package version
-        working-directory: fluxer_desktop
+        working-directory: ${{ env.WORKDIR }}/fluxer_desktop
         shell: pwsh
         run: |
           node -e "const fs=require('node:fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version=process.env.BUILD_VERSION; fs.writeFileSync('package.json', JSON.stringify(p, null, '\t') + '\n');"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build native addons, Electron main (FLUXER_MODULES=1), and unpacked app
-        working-directory: fluxer_desktop
+      - name: Build native addons and Electron main (FLUXER_MODULES=1)
+        working-directory: ${{ env.WORKDIR }}/fluxer_desktop
+        shell: pwsh
         run: |
           pnpm exec node scripts/build.mjs --use-shared-renderer
-          pnpm exec electron-builder --config electron-builder.config.cjs --win --x64 --dir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build unpacked Windows app
+        working-directory: ${{ env.WORKDIR }}/fluxer_desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: >-
+          cargo run --locked --quiet --manifest-path ${{ env.WORKDIR }}/tools/ci/Cargo.toml -- build-desktop
+          --step build_app_windows
 
       - name: Install Velopack CLI
-        working-directory: fluxer_desktop
+        working-directory: ${{ env.WORKDIR }}/fluxer_desktop
         run: dotnet tool install --tool-path .velopack vpk --version 1.2.0
 
       - name: Package Portable ZIP and Velopack installer
-        working-directory: fluxer_desktop
+        working-directory: ${{ env.WORKDIR }}/fluxer_desktop
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:BUILD_VERSION
           $unpackedDir = Join-Path (Get-Location) 'dist-electron\win-unpacked'
+          $mainExe = Join-Path $unpackedDir 'GFS.exe'
+          if (-not (Test-Path -LiteralPath $mainExe)) {
+            throw "Expected unpacked Windows executable not found at $mainExe"
+          }
           $outDir = Join-Path (Get-Location) 'stage-win-x64'
           if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
