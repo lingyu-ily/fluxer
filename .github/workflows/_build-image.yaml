@@ -22,20 +22,9 @@ on:
         type: string
         required: false
         default: ""
-      build-arm64:
-        description: "Also build linux/arm64 and publish a multi-arch manifest"
-        type: boolean
-        required: false
-        default: false
-      push-latest:
-        description: "Also tag the published image as latest"
-        type: boolean
-        required: false
-        default: true
-
 permissions:
   actions: read
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -46,97 +35,76 @@ defaults:
   run:
     shell: bash
 
+env:
+  GHCR_OWNER: ${{ github.repository_owner }}
+
 jobs:
   meta:
     name: resolve metadata
     runs-on: ubuntu-24.04
+    environment: ci-app
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
       build_version: ${{ steps.vars.outputs.build_version }}
-      ghcr_owner: ${{ steps.vars.outputs.ghcr_owner }}
-      matrix: ${{ steps.vars.outputs.matrix }}
     steps:
-      - name: resolve build version and platforms
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig
+      - name: Set up Rust toolchain (CI helpers)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+      - name: Create token
+        id: create-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.FLUXER_CI_APP_ID }}
+          private-key: ${{ secrets.FLUXER_CI_APP_KEY }}
+          owner: fluxerapp
+          repositories: fluxer
+          permission-contents: read
+      - name: set variables
         id: vars
         env:
+          GH_TOKEN: ${{ steps.create-token.outputs.token }}
           BUILD_VERSION: ${{ inputs['build-version'] }}
-          BUILD_ARM64: ${{ inputs['build-arm64'] }}
-          REPO_OWNER: ${{ github.repository_owner }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import datetime
-          import json
-          import os
-          import re
-          import sys
-
-          raw = os.environ.get("BUILD_VERSION", "").strip()
-          if raw:
-              parts = raw.split(".")
-              if len(parts) != 3:
-                  sys.exit(
-                      f"Invalid build-version {raw!r}: expected YYYY.MDD.MICRO (e.g. 2026.520.0)"
-                  )
-              year_s, md_s, micro_s = parts
-              if (
-                  not re.fullmatch(r"[1-9][0-9]{3}", year_s)
-                  or not re.fullmatch(r"[1-9][0-9]{2,3}", md_s)
-                  or not re.fullmatch(r"0|[1-9][0-9]{0,5}", micro_s)
-              ):
-                  sys.exit(
-                      f"Invalid build-version {raw!r}: expected YYYY.MDD.MICRO (e.g. 2026.520.0)"
-                  )
-              year = int(year_s)
-              month = int(md_s[:-2])
-              day = int(md_s[-2:])
-              micro = int(micro_s)
-              hour, rem = divmod(micro, 10000)
-              minute, second = divmod(rem, 100)
-              try:
-                  datetime.datetime(
-                      year, month, day, hour, minute, second, tzinfo=datetime.timezone.utc
-                  )
-              except ValueError as exc:
-                  sys.exit(f"Invalid build-version date/time {raw!r}: {exc}")
-              version = raw
-          else:
-              now = datetime.datetime.now(datetime.timezone.utc)
-              month_day = f"{now.month}{now.day:02d}"
-              micro = now.hour * 10000 + now.minute * 100 + now.second
-              version = f"{now.year}.{month_day}.{micro}"
-
-          ghcr_owner = os.environ["REPO_OWNER"].strip().lower()
-          include = [{"platform": "amd64", "runner": "ubuntu-24.04"}]
-          if os.environ.get("BUILD_ARM64") == "true":
-              include.append({"platform": "arm64", "runner": "ubuntu-24.04-arm"})
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"build_version={version}\n")
-              out.write(f"ghcr_owner={ghcr_owner}\n")
-              out.write(
-                  f"matrix={json.dumps({'include': include}, separators=(',', ':'))}\n"
-              )
-
-          platforms = [entry["platform"] for entry in include]
-          print(
-              f"Resolved build_version={version}, ghcr_owner={ghcr_owner}, platforms={platforms}"
-          )
-          PY
+        run: >-
+          tools/ci/run.sh resolve-calver
+          --github-output
+      - name: Check this build can be released before pushing images
+        env:
+          GH_TOKEN: ${{ steps.create-token.outputs.token }}
+          SOURCE_SHA: ${{ github.sha }}
+          VERSION: ${{ steps.vars.outputs.build_version }}
+          RELEASE_BASELINE_SHA: ${{ vars.RELEASE_BASELINE_SHA }}
+        run: >-
+          tools/ci/run.sh release
+          publish
+          --check
+          --component "${{ inputs.image }}"
+          --build-version "${VERSION}"
+          --source-sha "${SOURCE_SHA}"
+          --previous-sha "${RELEASE_BASELINE_SHA}"
 
   build:
     name: build ${{ matrix.platform }}
     needs: meta
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 75
     permissions:
       actions: read
       contents: read
       packages: write
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.meta.outputs.matrix) }}
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         env:
@@ -144,28 +112,6 @@ jobs:
       - name: resolve source date
         id: source
         run: echo "date=$(TZ=UTC git log -1 --no-show-signature --pretty=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-      - name: resolve image tags
-        id: tags
-        env:
-          IMAGE: ghcr.io/${{ needs.meta.outputs.ghcr_owner }}/${{ inputs.image }}
-          VERSION: ${{ needs.meta.outputs.build_version }}
-          PLATFORM: ${{ matrix.platform }}
-          BUILD_ARM64: ${{ inputs['build-arm64'] }}
-          PUSH_LATEST: ${{ inputs['push-latest'] }}
-        run: |
-          set -euo pipefail
-          {
-            echo "tags<<TAGS_EOF"
-            if [ "${BUILD_ARM64}" = "true" ]; then
-              echo "${IMAGE}:${VERSION}-${PLATFORM}"
-            else
-              echo "${IMAGE}:${VERSION}"
-              if [ "${PUSH_LATEST}" = "true" ]; then
-                echo "${IMAGE}:latest"
-              fi
-            fi
-            echo "TAGS_EOF"
-          } >> "${GITHUB_OUTPUT}"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
@@ -184,44 +130,35 @@ jobs:
           push: true
           provenance: mode=min
           platforms: linux/${{ matrix.platform }}
-          tags: ${{ steps.tags.outputs.tags }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: ghcr.io/${{ env.GHCR_OWNER }}/${{ inputs.image }}:${{ needs.meta.outputs.build_version }}-${{ matrix.platform }}
           build-args: |
             BUILD_VERSION=${{ needs.meta.outputs.build_version }}
             SOURCE_SHA=${{ github.sha }}
             SOURCE_DATE=${{ steps.source.outputs.date }}
             ${{ inputs['build-args'] }}
-          cache-from: type=registry,ref=ghcr.io/${{ needs.meta.outputs.ghcr_owner }}/${{ inputs.image }}:buildcache-${{ matrix.platform }}
-          cache-to: type=registry,ref=ghcr.io/${{ needs.meta.outputs.ghcr_owner }}/${{ inputs.image }}:buildcache-${{ matrix.platform }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
+          cache-from: type=registry,ref=ghcr.io/${{ env.GHCR_OWNER }}/${{ inputs.image }}:buildcache-${{ matrix.platform }}
+          cache-to: type=registry,ref=ghcr.io/${{ env.GHCR_OWNER }}/${{ inputs.image }}:buildcache-${{ matrix.platform }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
         env:
           DOCKER_BUILD_SUMMARY: false
           DOCKER_BUILD_RECORD_UPLOAD: false
-      - name: write build summary
-        if: ${{ !inputs['build-arm64'] }}
-        env:
-          IMAGE: ghcr.io/${{ needs.meta.outputs.ghcr_owner }}/${{ inputs.image }}
-          VERSION: ${{ needs.meta.outputs.build_version }}
-          PUSH_LATEST: ${{ inputs['push-latest'] }}
-        run: |
-          set -euo pipefail
-          {
-            echo "### Published Docker image"
-            echo "- \`${IMAGE}:${VERSION}\` (\`linux/amd64\`)"
-            if [ "${PUSH_LATEST}" = "true" ]; then
-              echo "- \`${IMAGE}:latest\` (\`linux/amd64\`)"
-            fi
-          } >> "${GITHUB_STEP_SUMMARY}"
 
   merge:
     name: merge multi-arch manifest
     needs: [meta, build]
-    if: ${{ inputs['build-arm64'] }}
     runs-on: ubuntu-24.04
+    environment: ci-app
     timeout-minutes: 10
     permissions:
+      contents: write
       packages: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig
+      - name: Set up Rust toolchain (CI helpers)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
@@ -235,23 +172,34 @@ jobs:
           password: ${{ github.token }}
       - name: create and push multi-arch manifest
         env:
-          IMAGE: ghcr.io/${{ needs.meta.outputs.ghcr_owner }}/${{ inputs.image }}
+          IMAGE: ghcr.io/${{ env.GHCR_OWNER }}/${{ inputs.image }}
           VERSION: ${{ needs.meta.outputs.build_version }}
-          PUSH_LATEST: ${{ inputs['push-latest'] }}
         run: |
           set -euo pipefail
-          tag_args=(-t "${IMAGE}:${VERSION}")
-          if [ "${PUSH_LATEST}" = "true" ]; then
-            tag_args+=(-t "${IMAGE}:latest")
-          fi
-          docker buildx imagetools create "${tag_args[@]}" \
+          docker buildx imagetools create -t "${IMAGE}:${VERSION}" \
             "${IMAGE}:${VERSION}-amd64" \
             "${IMAGE}:${VERSION}-arm64"
           docker buildx imagetools inspect "${IMAGE}:${VERSION}"
-          {
-            echo "### Published multi-arch Docker image"
-            echo "- \`${IMAGE}:${VERSION}\` (\`linux/amd64\`, \`linux/arm64\`)"
-            if [ "${PUSH_LATEST}" = "true" ]; then
-              echo "- \`${IMAGE}:latest\` (\`linux/amd64\`, \`linux/arm64\`)"
-            fi
-          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Create token
+        id: create-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.FLUXER_CI_APP_ID }}
+          private-key: ${{ secrets.FLUXER_CI_APP_KEY }}
+          owner: fluxerapp
+          repositories: fluxer
+          permission-contents: write
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ steps.create-token.outputs.token }}
+          SOURCE_SHA: ${{ github.sha }}
+          VERSION: ${{ needs.meta.outputs.build_version }}
+          RELEASE_BASELINE_SHA: ${{ vars.RELEASE_BASELINE_SHA }}
+        run: >-
+          tools/ci/run.sh release
+          publish
+          --component "${{ inputs.image }}"
+          --build-version "${VERSION}"
+          --source-sha "${SOURCE_SHA}"
+          --previous-sha "${RELEASE_BASELINE_SHA}"
