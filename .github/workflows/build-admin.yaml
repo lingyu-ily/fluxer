@@ -9,28 +9,28 @@ on:
         type: string
         required: false
         default: ""
+      build-arm64:
+        description: "Also build linux/arm64 and publish a multi-arch manifest"
+        type: boolean
+        required: false
+        default: false
+      push-latest:
+        description: "Also tag the published image as latest"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   actions: read
-  contents: write
+  contents: read
   packages: write
 
 jobs:
-  approve:
-    name: approve build release
-    permissions: {}
-    runs-on: ubuntu-24.04
-    environment: builds
-    timeout-minutes: 5
-    steps:
-      - name: approved
-        run: echo "Build release approved."
-
   image:
-    needs: approve
     uses: ./.github/workflows/_build-image.yaml
-    secrets: inherit
     with:
       image: fluxer-admin
       dockerfile: fluxer_admin/Dockerfile
       build-version: ${{ inputs['build-version'] }}
+      build-arm64: ${{ inputs['build-arm64'] }}
+      push-latest: ${{ inputs['push-latest'] }}
