@@ -39,9 +39,9 @@ export const VISIONARY_LIFETIME_BADGE_LABEL = 'Visionary #42';
 export const LINK_PREVIEW_EXAMPLE_URL = 'https://fluxer.com';
 export const THE_OTHER_PLATFORM_TEMPLATE_EXAMPLE_URL = `https://${THE_OTHER_PLATFORM.toLowerCase()}.new/abcd1234`;
 const DESKTOP_DOWNLOAD_URLS: Record<string, string> = {
-	stable: 'https://fluxer.com/download',
-	canary: 'https://canary.fluxer.com/download',
-	development: 'http://localhost:8088/download',
+	stable: 'https://github.com/lingyu-ily/fluxer/releases/latest/download/GFcord-setup-win-x64.exe',
+	canary: 'https://github.com/lingyu-ily/fluxer/releases/latest/download/GFcord-setup-win-x64.exe',
+	development: 'https://github.com/lingyu-ily/fluxer/releases/latest/download/GFcord-setup-win-x64.exe',
 };
 
 export const DESKTOP_DOWNLOAD_URL = DESKTOP_DOWNLOAD_URLS[Config.RELEASE_CHANNEL] ?? DESKTOP_DOWNLOAD_URLS.stable;

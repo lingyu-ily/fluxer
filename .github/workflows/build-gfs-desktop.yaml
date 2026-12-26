@@ -749,6 +749,7 @@ jobs:
             done
 
             cp "stage-win-x64/GFcord-${BUILD_VERSION}-setup-win-x64.exe" github-release-assets/
+            cp "stage-win-x64/GFcord-${BUILD_VERSION}-setup-win-x64.exe" github-release-assets/GFcord-setup-win-x64.exe
             cp "stage-win-x64/GFcord-${BUILD_VERSION}-portable-win-x64.zip" github-release-assets/
           fi
 
