@@ -477,6 +477,9 @@ setup_toolchain() {
 	if [ "$os" != windows ]; then
 		cflags="${cflags:+$cflags }-fPIC"
 	fi
+	if [ "$os" = linux ] && [ "$arch" = aarch64 ]; then
+		cflags="$cflags -mno-outline-atomics"
+	fi
 	ffmpeg_stage="$work/stage$ffmpeg_neutral"
 	openssl_stage="$work/openssl-stage$openssl_neutral"
 	mkdir -p "$ffmpeg_stage" "$work/tools/bin"
@@ -728,16 +731,20 @@ EOF
 }
 
 svt_av1_windows_args() {
-	local src=$1 target="$arch-pc-windows-msvc"
+	local src=$1 target="$arch-pc-windows-msvc" cflags
+	cflags="/clang:-ffile-prefix-map=$(pc_path "$src")=svt-av1"
+	if [ "$arch" = aarch64 ]; then
+		cflags="$cflags /clang:-march=armv8-a+crc"
+	fi
 	printf '%s\n' -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
 		"-DCMAKE_C_COMPILER_TARGET=$target" "-DCMAKE_CXX_COMPILER_TARGET=$target" \
-		"-DCMAKE_C_FLAGS=/clang:-ffile-prefix-map=$(pc_path "$src")=svt-av1" \
-		"-DCMAKE_CXX_FLAGS=/clang:-ffile-prefix-map=$(pc_path "$src")=svt-av1"
+		"-DCMAKE_C_FLAGS=$cflags" "-DCMAKE_CXX_FLAGS=$cflags"
 	if [ "$arch" = x86_64 ]; then
 		printf '%s\n' "-DCMAKE_ASM_NASM_COMPILER=$(pc_path "$nasm_bin")"
 	else
 		printf '%s\n' -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 \
-			-DCMAKE_ASM_COMPILER=clang-cl "-DCMAKE_ASM_COMPILER_TARGET=$target"
+			-DCMAKE_ASM_COMPILER=clang-cl "-DCMAKE_ASM_COMPILER_TARGET=$target" \
+			-DENABLE_NEON_DOTPROD=OFF -DENABLE_NEON_I8MM=OFF -DENABLE_SVE=OFF -DENABLE_SVE2=OFF
 	fi
 }
 
